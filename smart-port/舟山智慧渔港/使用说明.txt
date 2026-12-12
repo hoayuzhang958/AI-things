@@ -1,0 +1,13 @@
+﻿舟山智慧渔港｜使用说明
+
+解压后，双击同目录下的「舟山智慧渔港-双击打开.html」，推荐使用新版 Chrome 或 Edge。
+该文件可以单独复制使用。3D 港区需要浏览器支持 WebGL，在线大模型需要联网并另行配置。
+公开演示地址为 https://zhoushan-smart-port.betterchurn8.chatgpt.site
+
+开发者可在「项目源码」目录中使用 Node.js 和 npm。
+npm ci         安装锁定版本的依赖
+npm run dev    启动开发服务器
+npm test       运行测试
+npm run build  生成网站发布文件
+npm run offline  在项目源码目录重新生成单文件 HTML
+项目源码中的 index.html 是开发入口，离线使用请打开上一级的「舟山智慧渔港-双击打开.html」。
