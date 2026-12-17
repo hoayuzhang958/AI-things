@@ -1,12 +1,47 @@
 import assert from 'node:assert/strict';
+import { PerspectiveCamera } from 'three';
+import { OrbitControls } from 'three-stdlib';
 import { createServer } from 'vite';
 
 const server = await createServer({
-  configFile:false, server:{middlewareMode:true, hmr:false, watch:null},
+  configFile:false, server:{middlewareMode:true, ws:false, hmr:false, watch:null},
   optimizeDeps:{noDiscovery:true}, appType:'custom',
 });
 try {
   const {engine} = await server.ssrLoadModule('/src/sim/index.ts');
+  const {CameraMotion} = await server.ssrLoadModule('/src/scene/cameraMotion.ts');
+  const camera = new PerspectiveCamera();
+  const controls = new OrbitControls(camera);
+  const motion = new CameraMotion();
+  camera.position.set(0, 60, -80);
+  controls.update();
+  motion.start(controls, {kind:'preset', pos:[0,60,80], target:[0,0,0]}, 1);
+  for (let frame=0; frame<60; frame++) {
+    motion.step(controls, 1/60, false);
+    assert.ok(Math.abs(controls.getDistance()-100)<1e-6, 'opposite view retains orbit radius');
+    assert.ok(Math.abs(camera.position.y-60)<1e-6);
+  }
+  assert.ok(Math.abs(camera.position.z-80)<1e-6);
+  camera.position.set(1, 60, -80);
+  motion.start(controls, {kind:'preset', pos:[-1,60,-80], target:[0,0,0]}, 1);
+  for (let frame=0; frame<60; frame++) {
+    motion.step(controls, 1/60, false);
+    assert.ok(camera.position.z < -79, 'take short arc across ±π');
+  }
+  const radius = controls.getDistance();
+  motion.start(controls, {kind:'zoom', dist:.75}, 1);
+  motion.step(controls, .05, false);
+  motion.start(controls, {kind:'zoom', dist:.75}, 1);
+  motion.step(controls, .01, true);
+  assert.ok(Math.abs(controls.getDistance()-radius*.75*.75)<1e-6);
+  motion.start(controls, {kind:'focus', follow:{kind:'ship', id:engine.ships[0].id}}, 1);
+  motion.step(controls, .01, true);
+  assert.equal(controls.target.x, engine.ships[0].x);
+  motion.stop();
+  const stopped = camera.position.clone();
+  motion.step(controls, .1, false);
+  assert.ok(camera.position.equals(stopped));
+  console.log('Camera motion checks passed');
   const {PortEngine} = await server.ssrLoadModule('/src/sim/engine.ts');
   const {SYSTEM_DOCS} = await server.ssrLoadModule('/src/sim/knowledge.ts');
   const {localAsk} = await server.ssrLoadModule('/src/ai/local.ts');

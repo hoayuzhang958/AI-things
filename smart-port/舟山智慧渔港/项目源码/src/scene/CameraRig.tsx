@@ -4,7 +4,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { PRESETS, useUI } from '../store';
-import { entityDistance, entityPos } from './entity';
+import { CameraMotion } from './cameraMotion';
 
 export function CameraRig() {
   const controls = useRef<OrbitControlsImpl>(null);
@@ -18,17 +18,7 @@ export function CameraRig() {
   }, []);
   const lastFit = useRef(0);
   const cmd = useUI((s) => s.camCmd);
-  const st = useRef({
-    active: false,
-    t: 0,
-    fromPos: new THREE.Vector3(),
-    fromTarget: new THREE.Vector3(),
-    toPos: new THREE.Vector3(),
-    toTarget: new THREE.Vector3(),
-    dir: new THREE.Vector3(),
-    follow: null as null | { kind: import('../types').EntityKind; id: string },
-    dist: 0,
-  });
+  const motion = useRef(new CameraMotion());
 
   // 首次挂载时按「全景复位」预设构图，保证港口主体位于画面中央
   useEffect(() => {
@@ -37,13 +27,7 @@ export function CameraRig() {
     const previous = lastFit.current;
     lastFit.current = fit;
     if (previous) {
-      const state=st.current;
-      if (state.active) {
-        // A resize during an animated preset must also move its endpoint.
-        state.fromPos.sub(state.fromTarget).multiplyScalar(fit/previous).add(state.fromTarget);
-        state.toPos.sub(state.toTarget).multiplyScalar(fit/previous).add(state.toTarget);
-        if(state.follow) state.dist=entityDistance(state.follow.kind)*Math.min(fit,1.8);
-      }
+      motion.current.resize(fit / previous, fit);
       camera.position.sub(c.target).multiplyScalar(fit/previous).add(c.target);
       c.update();
       return;
@@ -57,46 +41,16 @@ export function CameraRig() {
 
   useEffect(() => {
     const c = controls.current;
-    if (!cmd || !c) { st.current.active = false; return; }
-    const s = st.current;
-    s.fromPos.copy(camera.position);
-    s.fromTarget.copy(c.target);
-    s.t = 0;
-    s.active = true;
-    if (cmd.kind === 'zoom') {
-      s.follow = null;
-      s.toTarget.copy(c.target);
-      s.toPos.copy(camera.position).sub(c.target).multiplyScalar(cmd.dist!).add(c.target);
-    } else if (cmd.kind === 'focus' && cmd.follow) {
-      s.follow = cmd.follow;
-      s.dist = entityDistance(cmd.follow.kind) * Math.min(fit, 1.8);
-      s.dir.copy(camera.position).sub(c.target).normalize();
-      if (s.dir.y < 0.4) {
-        s.dir.y = 0.4;
-        s.dir.normalize();
-      }
-    } else {
-      s.follow = null;
-      if (cmd.pos && cmd.target) {
-        s.toPos.set(cmd.pos[0], cmd.pos[1], cmd.pos[2]);
-        s.toTarget.set(...cmd.target);
-        s.toPos.sub(s.toTarget).multiplyScalar(fit).add(s.toTarget);
-      } else if (cmd.target) {
-        s.toTarget.set(cmd.target[0], cmd.target[1], cmd.target[2]);
-        s.dir.copy(camera.position).sub(c.target).normalize();
-        if (s.dir.y < 0.4) {
-          s.dir.y = 0.4;
-          s.dir.normalize();
-        }
-        s.toPos.copy(s.toTarget).addScaledVector(s.dir, cmd.dist ?? 90);
-      }
-    }
+    if (!cmd || !c) return motion.current.stop();
+    motion.current.start(c, cmd, lastFit.current);
   }, [cmd, camera]);
 
   useFrame((_, dt) => {
-    const s = st.current;
     const c = controls.current;
     if (!c) return;
+    motion.current.step(c, dt, reduced.current.matches);
+    // 先同步相机矩阵，再让码头标注和悬浮卡片计算本帧的屏幕位置。
+    camera.updateMatrixWorld();
     if(map.current?.compass) {
       const azimuth = c.getAzimuthalAngle();
       const bearing = azimuth.toFixed(4)+'rad';
@@ -112,28 +66,13 @@ export function CameraRig() {
         if(scale.style.width!==width) scale.style.width=width;
       }
     }
-    if (!s.active) return;
-    s.t = reduced.current.matches ? 1 : Math.min(1, s.t + dt / (cmd?.kind === 'zoom' ? .22 : .85));
-    const k = s.t < 0.5 ? 2 * s.t * s.t : 1 - Math.pow(-2 * s.t + 2, 2) / 2;
-    if (s.follow) {
-      const p = entityPos(s.follow.kind, s.follow.id);
-      if (!p) {
-        s.active = false;
-        return;
-      }
-      s.toTarget.copy(p);
-      s.toPos.copy(p).addScaledVector(s.dir, s.dist);
-    }
-    camera.position.lerpVectors(s.fromPos, s.toPos, k);
-    c.target.lerpVectors(s.fromTarget, s.toTarget, k);
-    c.update();
-    if (!s.follow && s.t === 1) s.active = false;
-  });
+  }, -.5);
 
   return (
     <OrbitControls
       ref={controls}
       makeDefault
+      screenSpacePanning={false}
       enableDamping
       dampingFactor={0.12}
       minDistance={18}
@@ -141,7 +80,7 @@ export function CameraRig() {
       maxPolarAngle={Math.PI / 2 - 0.05}
       mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }}
       onStart={() => {
-        st.current.active = false;
+        motion.current.stop();
       }}
     />
   );
